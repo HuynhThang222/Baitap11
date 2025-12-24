@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Hệ thống CSKH - IoTStar</title>
+    <style>
+        body { font-family: Arial, sans-serif; background-color: #f4f4f4; }
+        #chat-page { max-width: 600px; margin: 20px auto; background: #fff; padding: 20px; box-shadow: 0 0 10px rgba(0,0,0,0.1); border-radius: 8px; }
+        .chat-header { text-align: center; margin-bottom: 20px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+        #messageArea { height: 300px; overflow-y: auto; border: 1px solid #ddd; padding: 10px; margin-bottom: 15px; background: #fafafa; }
+        .message { margin-bottom: 10px; padding: 8px; border-radius: 5px; }
+        .message-chat { background-color: #e1f5fe; }
+        .message-join { color: green; font-style: italic; font-size: 0.9em; text-align: center; }
+        .message-leave { color: red; font-style: italic; font-size: 0.9em; text-align: center; }
+        .input-group { display: flex; }
+        input { flex: 1; padding: 10px; border: 1px solid #ddd; border-radius: 4px; }
+        button { padding: 10px 20px; background-color: #007bff; color: white; border: none; cursor: pointer; border-radius: 4px; margin-left: 5px; }
+        button:hover { background-color: #0056b3; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="username-page" style="text-align: center; margin-top: 50px;">
+        <h2>Nhập tên để tham gia chat</h2>
+        <input type="text" id="name" placeholder="Tên của bạn..." style="width: 300px;" />
+        <button onclick="connect()">Tham gia</button>
+    </div>
+
+    <div id="chat-page" class="hidden">
+        <div class="chat-header">
+            <h2>Hỗ trợ trực tuyến</h2>
+        </div>
+        <ul id="messageArea"></ul>
+        <div class="input-group">
+            <input type="text" id="message" placeholder="Nhập tin nhắn..." autocomplete="off"/>
+            <button onclick="send()">Gửi</button>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sockjs-client/1.5.1/sockjs.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/stomp.js/2.3.3/stomp.min.js"></script>
+
+    <script>
+        var stompClient = null;
+        var username = null;
+
+        // 1. Hàm kết nối
+        function connect() {
+            username = document.querySelector('#name').value.trim();
+            if(username) {
+                document.querySelector('#username-page').classList.add('hidden');
+                document.querySelector('#chat-page').classList.remove('hidden');
+
+                // Load tin nhắn cũ từ Database trước
+                loadChatHistory();
+
+                var socket = new SockJS('/ws');
+                stompClient = Stomp.over(socket);
+                stompClient.connect({}, onConnected, onError);
+            } else {
+                alert("Vui lòng nhập tên!");
+            }
+        }
+
+        function onConnected() {
+            // Đăng ký nhận tin nhắn từ Public Topic
+            stompClient.subscribe('/topic/public', onMessageReceived);
+
+            // Gửi tin nhắn báo danh (JOIN)
+            stompClient.send("/app/chat.addUser", {}, JSON.stringify({sender: username, type: 'JOIN'}));
+        }
+
+        function onError(error) {
+            alert('Không thể kết nối đến Server. Vui lòng kiểm tra lại!');
+        }
+
+        // 2. Hàm gửi tin nhắn
+        function send() {
+            var messageContent = document.querySelector('#message').value.trim();
+            if(messageContent && stompClient) {
+                var chatMessage = {
+                    sender: username,
+                    content: messageContent,
+                    type: 'CHAT'
+                };
+                stompClient.send("/app/chat.sendMessage", {}, JSON.stringify(chatMessage));
+                document.querySelector('#message').value = '';
+            }
+        }
+
+        // 3. Hàm hiển thị tin nhắn nhận được
+        function onMessageReceived(payload) {
+            var message = JSON.parse(payload.body);
+            displayMessage(message);
+        }
+
+        // 4. Hàm gọi API lấy lịch sử chat cũ (Gọi khi vừa vào)
+        function loadChatHistory() {
+            fetch('/api/chat/history')
+                .then(response => response.json())
+                .then(data => {
+                    data.forEach(msg => displayMessage(msg));
+                    // Cuộn xuống cuối
+                    var messageArea = document.querySelector('#messageArea');
+                    messageArea.scrollTop = messageArea.scrollHeight;
+                });
+        }
+
+        // Hàm phụ để vẽ tin nhắn lên màn hình
+function displayMessage(message) {
+    var messageElement = document.createElement('div');
+    messageElement.classList.add('message');
+
+    if(message.type === 'JOIN') {
+        messageElement.classList.add('message-join');
+        messageElement.innerText = message.sender + ' đã tham gia!';
+    } else if (message.type === 'LEAVE') {
+        messageElement.classList.add('message-leave');
+        messageElement.innerText = message.sender + ' đã rời phòng.';
+    } else {
+        messageElement.classList.add('message-chat');
+        
+        // --- ĐOẠN MỚI THÊM ---
+        // Nếu người gửi là chính mình (username hiện tại)
+        if (message.sender === username) {
+            messageElement.style.backgroundColor = "#cce5ff"; // Màu xanh đậm hơn chút
+            messageElement.style.textAlign = "right"; // Căn lề phải
+            messageElement.style.marginLeft = "auto"; // Đẩy sang phải
+            messageElement.style.maxWidth = "80%";
+        } else {
+            messageElement.style.backgroundColor = "#f1f0f0"; // Màu xám cho người khác
+            messageElement.style.marginRight = "auto";
+            messageElement.style.maxWidth = "80%";
+        }
+        // ---------------------
+
+        messageElement.innerHTML = `<strong>${message.sender}:</strong> ${message.content}`;
+    }
+
+    var messageArea = document.querySelector('#messageArea');
+    messageArea.appendChild(messageElement);
+    messageArea.scrollTop = messageArea.scrollHeight;
+}
+    </script>
+</body>
+</html>
